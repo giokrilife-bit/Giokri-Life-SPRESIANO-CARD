@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Scanner DEMO R6 · SPRESIANO CARD</title>
+<meta name="referrer" content="no-referrer">
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:16px;background:#f3f5f8;color:#17202a;font:16px Arial,sans-serif}
+main{max-width:520px;margin:12px auto;background:#fff;padding:22px;border-radius:16px;box-shadow:0 5px 22px #0000000d}
+h1{text-align:center;font-size:24px;margin:2px 0 8px}p{text-align:center;color:#667085;line-height:1.45}
+button{width:100%;padding:14px;border:0;border-radius:9px;background:#17202a;color:#fff;font-weight:bold;font-size:15px;margin-top:12px;cursor:pointer}
+button:disabled{opacity:.5}.secondary{background:#e9edf2;color:#17202a}#reader{width:100%;overflow:hidden;margin:12px 0}
+input{width:100%;padding:12px;border:1px solid #cbd2da;border-radius:9px;font-size:16px}label{display:block;font-weight:bold;margin:10px 0}
+#status{margin-top:14px;text-align:center;overflow-wrap:anywhere;line-height:1.5}.ok{color:#067647}.err{color:#b42318}
+[hidden]{display:none!important}.small{font-size:12px}.hide{display:none}
+</style>
+</head>
+<body><main>
+<h1>SPRESIANO CARD</h1><p>Scanner negozianti · DEMO R6</p>
+<button id="start" type="button">ATTIVA FOTOCAMERA</button>
+<div id="reader"></div>
+<div id="status" role="status" aria-live="polite">Premi ATTIVA FOTOCAMERA e inquadra il QR del cliente.</div>
+<div id="risultato" hidden>
+<label for="codice">Codice riconosciuto</label><input id="codice" type="text" readonly autocomplete="off" spellcheck="false">
+<button id="copy" type="button">COPIA CODICE QR</button>
+<p class="small">Se il collegamento automatico non riesce, torna all'area negoziante e incolla il codice in Inserimento manuale.</p>
+</div>
+<button id="close" class="secondary" type="button">TORNA ALL'AREA NEGOZIANTE</button>
+<p class="small">Non viene richiesto né trasmesso il PIN. Il QR ha validità limitata.</p>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const p=new URLSearchParams(location.hash.slice(1));
+const nonce=p.get('nonce')||'', origin=p.get('origin')||'';
+let originValido=false;
+try{
+ const u=new URL(origin);
+ originValido=u.origin===origin&&u.protocol==='https:'&&(u.hostname==='script.google.com'||u.hostname==='script.googleusercontent.com'||u.hostname.endsWith('.googleusercontent.com'));
+}catch(e){}
+let scanner=null,started=null,letto=false,token='',ack=false,inviato=false,timer=null,timerRisultato=null;
+function msg(t,ok=false){$('status').textContent=t;$('status').className=ok?'ok':'err'}
+async function ferma(){
+ const s=scanner;
+ if(!s)return;
+ try{if(started)await started}catch(e){}
+ try{if(s.isScanning)await s.stop()}catch(e){}
+ try{s.clear()}catch(e){}
+ if(scanner===s){scanner=null;started=null;}
+}
+function invia(){
+ if(inviato||!token)return;
+ inviato=true;
+ if(!originValido||!(/^[a-f0-9]{48}$/.test(nonce))||!window.opener||window.opener.closed){
+  msg('QR letto. Copia il codice e torna all’area negoziante.',true);return;
+ }
+ try{
+  msg('QR letto. Attendo conferma dall’area negoziante…',true);
+  timer=setTimeout(()=>{if(!ack)msg('Nessuna conferma ricevuta. Copia il codice, torna all’area negoziante e verificalo.')},3000);
+  window.opener.postMessage({type:'SPRESIANO_QR_R6',nonce,token},origin);
+ }catch(e){clearTimeout(timer);msg('Collegamento non disponibile. Copia il codice e torna all’area negoziante.')}
+}
+window.addEventListener('message',event=>{
+ if(!originValido||event.origin!==origin||event.source!==window.opener)return;
+ const d=event.data;if(!d||d.nonce!==nonce)return;
+ if(d.type==='SPRESIANO_ACK_R6'&&inviato&&!ack){
+  ack=true;clearTimeout(timer);$('copy').disabled=true;
+  msg('Codice ricevuto. Verifica della Card in corso…',true);
+  timerRisultato=setTimeout(()=>msg('Risposta non confermata. Torna all’area negoziante e controlla; se necessario genera un nuovo QR.'),15000);
+ }
+ if(d.type==='SPRESIANO_RESULT_R6'&&ack){
+  clearTimeout(timerRisultato);token='';$('codice').value='';$('risultato').hidden=true;
+  msg(d.success?'Card verificata. Torna all’area negoziante per inserire l’importo.':'Card non verificata. Torna all’area negoziante e genera un nuovo QR.',d.success===true);
+  if(d.success){try{window.opener.focus();window.close()}catch(e){}}
+ }
+});
+async function avvia(){
+ if(scanner||letto)return;
+ if(typeof Html5Qrcode==='undefined'){msg('Lettore non caricato. Ricarica la pagina.');return}
+ $('start').disabled=true;msg('Apertura fotocamera…',true);
+ try{
+  scanner=new Html5Qrcode('reader',{formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE]});
+  started=scanner.start({facingMode:'environment'},{fps:10},testo=>{
+   if(letto)return;
+   const t=String(testo||'').trim();
+   if(!/^[a-fA-F0-9]{64}$/.test(t)){msg('Questo non è un QR SPRESIANO CARD valido.');return}
+   letto=true;token=t;$('codice').value=t;$('risultato').hidden=false;
+   ferma();invia();
+  },()=>{});
+  await started;
+  if(!letto)msg('Fotocamera attiva. Inquadra il QR del cliente.',true);
+ }catch(e){await ferma();$('start').disabled=false;if(!letto)msg('Fotocamera non disponibile ('+(e&&e.name||'errore')+'). Controlla i permessi del sito.')}
+}
+$('start').addEventListener('click',avvia);
+$('copy').addEventListener('click',async()=>{
+ if(!token||ack)return;
+ try{await navigator.clipboard.writeText(token);msg('Codice copiato. Torna all’area negoziante, incolla e premi VERIFICA CARD.',true)}
+ catch(e){$('codice').focus();$('codice').select();msg('Codice selezionato. Copialo manualmente e torna all’area negoziante.')}
+});
+$('close').addEventListener('click',async()=>{
+ await ferma();try{if(window.opener)window.opener.focus();window.close()}catch(e){}
+ msg('Se la scheda è ancora aperta, torna manualmente alla scheda dell’area negoziante.',true);
+});
+</script></body></html>
